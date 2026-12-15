@@ -2,25 +2,14 @@ import Foundation
 import Crypto
 import CryptoKit
 
-/// WorkChain ERP Session Manager (Secure & Optimized)
-/// Features:
-/// - Zero Trust Tenant Isolation
-/// - O(1) Lookup Performance
-/// - Secure Environment-based Secrets
-/// - Base64URL Encoding for JWTs
-
-// ==========================================
-// MODELS & ERRORS
-// ==========================================
-
 enum SessionError: Error {
     case invalidToken
     case sessionExpired
     case sessionRevoked
-    case invalidTenant       // Critical for filtering
+    case invalidTenant
     case insufficientPermissions
     case tokenGenerationFailed
-    case serverMisconfiguration // Missing secrets
+    case serverMisconfiguration
 }
 
 enum SessionState: String, Codable {
@@ -35,14 +24,14 @@ struct SessionToken: Codable {
     let expiresAt: Date
     let refreshToken: String
     let scope: [String]
-    let tenantId: String // Binding token to tenant explicitly
+    let tenantId: String // tied to this tenant
 }
 
 struct Session: Codable, Identifiable {
     let id: String
     let userId: String
     let tenantId: String
-    let token: String // Hashed stored token (never store plain in memory if possible, but kept for logic)
+    let token: String
     let refreshToken: String
     var state: SessionState
     let createdAt: Date
@@ -53,20 +42,13 @@ struct Session: Codable, Identifiable {
     let deviceId: String
     let scope: [String]
     
-    // Security attributes
     var riskScore: Double
     var isCompromised: Bool
 }
 
-// ==========================================
-// UTILITIES
-// ==========================================
-
-/// Secure Token Generator with Base64URL support
 class TokenGenerator {
     private let encoder = JSONEncoder()
     
-    /// Generate cryptographically secure random opaque token
     func generateToken(length: Int = 32) throws -> String {
         var randomBytes = [UInt8](repeating: 0, count: length)
         let status = SecRandomCopyBytes(kSecRandomDefault, length, &randomBytes)
@@ -74,26 +56,23 @@ class TokenGenerator {
         guard status == errSecSuccess else {
             throw SessionError.tokenGenerationFailed
         }
-        // Base64URL encoding (Safe for headers/URLs)
         return Data(randomBytes).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
     
-    /// Generate signed JWT compatible with standards
     func generateJWT(userId: String, tenantId: String, expiresIn: TimeInterval) throws -> String {
-        // 1. Get Secret from Environment (FAIL SECURE)
+        // no secret in env: fail here instead of signing with an empty key
         guard let secretKey = ProcessInfo.processInfo.environment["JWT_SECRET"], !secretKey.isEmpty else {
             print("CRITICAL: JWT_SECRET environment variable is missing.")
             throw SessionError.serverMisconfiguration
         }
         
-        // 2. Header & Payload
         let header = ["alg": "HS256", "typ": "JWT"]
         let payload: [String: Any] = [
             "sub": userId,
-            "tenant_id": tenantId, // Strict Tenant Binding
+            "tenant_id": tenantId, // tenant claim
             "iat": Int(Date().timeIntervalSince1970),
             "exp": Int(Date().timeIntervalSince1970 + expiresIn),
             "iss": "workchain-erp"
@@ -102,7 +81,6 @@ class TokenGenerator {
         let headerData = try JSONSerialization.data(withJSONObject: header)
         let payloadData = try JSONSerialization.data(withJSONObject: payload)
         
-        // 3. Base64URL Encoding
         func base64Url(_ data: Data) -> String {
             return data.base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-")
@@ -114,7 +92,6 @@ class TokenGenerator {
         let payloadB64 = base64Url(payloadData)
         let message = "\(headerB64).\(payloadB64)"
         
-        // 4. Signing
         let key = SymmetricKey(data: secretKey.data(using: .utf8)!)
         let signature = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)
         let signatureB64 = base64Url(Data(signature))
@@ -123,23 +100,16 @@ class TokenGenerator {
     }
 }
 
-// ==========================================
-// SECURE STORAGE (ACTOR)
-// ==========================================
-
 actor SecureSessionStore {
-    // Primary Store: [SessionID: Session]
     private var sessions: [String: Session] = [:]
     
-    // Secondary Index for Performance: [UserId: [SessionId]]
-    // Avoids O(N) scans during login checks
+    // secondary index, so listing a user's sessions doesn't need a full scan
     private var userSessionsIndex: [String: Set<String>] = [:]
     
     private let tokenGenerator = TokenGenerator()
     
     init() {}
     
-    /// Create Session with O(1) indexing
     func createSession(
         userId: String,
         tenantId: String,
@@ -171,11 +141,8 @@ actor SecureSessionStore {
             isCompromised: false
         )
         
-        // Store
         sessions[sessionId] = session
         
-        // Update Index (Composite Key: tenant + user could be used, but userId is usually unique enough globally or we scope it)
-        // Here we index by UserId to quickly find all sessions for a user
         if userSessionsIndex[userId] == nil {
             userSessionsIndex[userId] = []
         }
@@ -184,17 +151,12 @@ actor SecureSessionStore {
         return session
     }
     
-    /// Validate Session with STRICT Tenant Isolation
-    /// - Parameters:
-    ///   - sessionId: The token ID
-    ///   - expectedTenantId: The tenant form the request context (URL/Header)
     func validateAndGetSession(sessionId: String, expectedTenantId: String) throws -> Session {
         guard let session = sessions[sessionId] else {
             throw SessionError.invalidToken
         }
         
-        // CRITICAL: Tenant Isolation Check
-        // If the session exists but belongs to another tenant, we MUST deny it.
+        // a session from another tenant must be rejected even if the id matches
         guard session.tenantId == expectedTenantId else {
             print("SECURITY ALERT: Cross-tenant access attempt. Session Tenant: \(session.tenantId), Req Tenant: \(expectedTenantId)")
             throw SessionError.invalidTenant
@@ -206,25 +168,21 @@ actor SecureSessionStore {
         return session
     }
     
-    /// Update activity (Heartbeat)
     func touchSession(_ sessionId: String) {
         if var session = sessions[sessionId] {
             session.lastActivityAt = Date()
-            // Extend expiration logic could go here
             sessions[sessionId] = session
         }
     }
     
-    /// Revoke specific session
     func revokeSession(_ sessionId: String) {
         if var session = sessions[sessionId] {
             session.state = .revoked
             sessions[sessionId] = session
-            // Optional: Remove from index immediately or let cleanup handle it
+            // left in the user index until cleanup runs
         }
     }
     
-    /// Optimized cleanup using Index
     func cleanupExpiredSessions() {
         let now = Date()
         var expiredIds: [String] = []
@@ -247,13 +205,12 @@ actor SecureSessionStore {
         }
     }
     
-    /// Get Active Sessions for User (Optimized O(1) via Index)
     func getActiveSessions(userId: String, tenantId: String) -> [Session] {
         guard let sessionIds = userSessionsIndex[userId] else { return [] }
         
         return sessionIds.compactMap { id in
             guard let session = sessions[id],
-                  session.tenantId == tenantId, // Strict Filtering
+                  session.tenantId == tenantId,
                   session.state == .active,
                   session.expiresAt > Date() else {
                 return nil
@@ -262,7 +219,6 @@ actor SecureSessionStore {
         }
     }
     
-    /// Mark compromised (Security Event)
     func markCompromised(userId: String, tenantId: String) {
         let active = getActiveSessions(userId: userId, tenantId: tenantId)
         for session in active {
@@ -273,10 +229,6 @@ actor SecureSessionStore {
         }
     }
 }
-
-// ==========================================
-// SESSION MANAGER (CONTROLLER)
-// ==========================================
 
 actor SessionManager {
     private let store: SecureSessionStore
@@ -291,7 +243,6 @@ actor SessionManager {
         cleanupTask?.cancel()
     }
     
-    /// Start Login Process
     func login(
         userId: String,
         tenantId: String,
@@ -301,7 +252,6 @@ actor SessionManager {
         permissions: [String]
     ) async throws -> SessionToken {
         
-        // Create Session
         let session = try await store.createSession(
             userId: userId,
             tenantId: tenantId,
@@ -320,30 +270,24 @@ actor SessionManager {
         )
     }
     
-    /// Verify Request (Middleware Logic)
     func verifyRequest(token: String, tenantId: String) async throws -> Session {
-        // Here we assume 'token' matches sessionId for opaque tokens. 
-        // In real JWT scenarios, you'd parse the JWT to get the ID first.
+        // opaque tokens: the token itself is used as the session id
         
-        // 1. Validate against Store
         let session = try await store.validateAndGetSession(sessionId: token, expectedTenantId: tenantId)
         
-        // 2. Update Activity
         await store.touchSession(token)
         
         return session
     }
     
-    /// Logout
     func logout(sessionId: String) async {
         await store.revokeSession(sessionId)
     }
     
-    /// Safe Concurrency Loop (Replaces Timer)
     private func startCleanupLoop() {
         cleanupTask = Task {
             while !Task.isCancelled {
-                // Sleep for 1 hour (in nanoseconds)
+                // 1 hour, in nanoseconds
                 try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
                 await store.cleanupExpiredSessions()
             }

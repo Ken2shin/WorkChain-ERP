@@ -2,67 +2,67 @@
 
 WorkChain es un **SaaS ERP empresarial** diseñado para PYMES, con arquitectura modular, multi-tenant, y seguridad transversal automática.
 
-## 🎯 Características Principales
+## Características Principales
 
 ### Módulos Implementados
 
-#### 📦 **Inventario & Almacén**
+#### **Inventario & Almacén**
 - Gestión de múltiples almacenes
 - Control de productos y SKU
 - Kardex y movimientos de inventario
 - Alertas de reorden automáticas
 - Trazabilidad por lotes y vencimientos
 
-#### 💼 **Ventas & Facturación**
+#### **Ventas & Facturación**
 - Gestión de clientes
 - Cotizaciones y órdenes de venta
 - Facturación digital
 - Notas de crédito
 - Control de cuentas por cobrar
 
-#### 🛒 **Compras & Proveedores**
+#### **Compras & Proveedores**
 - Solicitudes de compra internas
 - Flujos de aprobación
 - Órdenes de compra
 - Gestión de proveedores
 - Recepción de mercancía
 
-#### 👥 **Recursos Humanos**
+#### **Recursos Humanos**
 - Registro de empleados
 - Gestión de departamentos
 - Control de asistencia
 - Solicitudes de permisos
 - Gestión de nómina (preparado)
 
-#### 📅 **Proyectos & Tareas**
+#### **Proyectos & Tareas**
 - Gestión de proyectos
 - Kanban digital
 - Asignación de tareas
 - Adjuntos y comentarios
 - Seguimiento de progreso
 
-#### 🚚 **Logística & Envíos**
+#### **Logística & Envíos**
 - Gestión de vehículos
 - Información de choferes
 - Rutas de distribución
 - Seguimiento de envíos
 - Tracking en tiempo real
 
-#### 💰 **Finanzas & Contabilidad**
+#### **Finanzas & Contabilidad**
 - Plan de cuentas
 - Asientos de diario
 - Registración de pagos
 - Gestión de gastos
 - Reportes financieros
 
-#### 📄 **Gestión de Documentos**
+#### **Gestión de Documentos**
 - Almacenamiento centralizado
 - Control de versionado
 - Flujos de aprobación
 - Auditoría de acceso
 - Expiración automática
 
-## 🔐 Seguridad Multi-Capas
+## Seguridad Multi-Capas
 
 ### Arquitectura de Defensa
 
@@ -118,7 +118,7 @@ WorkChain es un **SaaS ERP empresarial** diseñado para PYMES, con arquitectura 
 ✅ **SQL Injection Prevention** - Prepared statements obligatorio  
 ✅ **Detección de Anomalías** - Comportamientos sospechosos  
 
-## 🏗️ Arquitectura Técnica
+## Arquitectura Técnica
 
 ### Stack Tecnológico
 
@@ -168,7 +168,7 @@ laravel/
 └── storage/                     (Archivos y logs)
 ```
 
-## 🚀 Instalación Rápida
+## Instalación Rápida
 
 ### Requisitos
 - Docker & Docker Compose
@@ -178,31 +178,29 @@ laravel/
 ### Pasos
 
 ```bash
-# 1. Clonar
+# Clonar
 git clone <repo-url>
 cd workchain-erp
 
-# 2. Configurar
+# Configurar
 cp laravel/.env.example laravel/.env
 # Editar con tus valores
 
-# 3. Iniciar
+# Iniciar
 docker-compose up -d
 
-# 4. Instalar dependencias
+# Instalar dependencias
 docker-compose exec laravel composer install
 docker-compose exec laravel npm install
 
-# 5. Migraciones
+# Migraciones
 docker-compose exec laravel php artisan migrate
 
-# 6. Acceder
+# Acceder
 # http://localhost:8000
 ```
 
-Ver `SETUP.md` para instrucciones detalladas.
-
-## 📊 Diagrama de Tablas
+## Diagrama de Tablas
 
 ### Core
 - `tenants` - Empresas multi-tenant
@@ -253,7 +251,7 @@ Ver `SETUP.md` para instrucciones detalladas.
 - `documents` - Documentos
 - `document_approvals` - Aprobaciones
 
-## 🔌 API Endpoints
+## API Endpoints
 
 ### Autenticación
 ```
@@ -283,7 +281,7 @@ Errores:
 }
 ```
 
-## 🛡️ Middleware de Seguridad
+## Middleware de Seguridad
 
 ### `SecurityHeaders`
 Añade headers de seguridad automáticamente:
@@ -305,7 +303,7 @@ Valida que cada request:
 - El usuario tenga acceso al tenant
 - Las queries estén filtradas por tenant
 
-## 📈 Escalabilidad
+## Escalabilidad
 
 El sistema está preparado para:
 - **Múltiples tenants** - Base de datos dedicada por tenant
@@ -313,7 +311,7 @@ El sistema está preparado para:
 - **Crecimiento de datos** - Índices optimizados
 - **Distribución geográfica** - Replicación PostgreSQL
 
-## 🔄 Flujos Principales
+## Flujos Principales
 
 ### Flujo de Venta
 ```
@@ -330,11 +328,11 @@ Requisición → Aprobación → Orden → Recepción → Pago
 Recepción → Stock → Movimientos → Kardex → Reportes
 ```
 
-## 📝 Licencia
+## Licencia
 
 Propietario - WorkChain ERP
 
-## 🤝 Soporte
+## Soporte
 
 Para reportar bugs o solicitar features:
 - GitHub Issues
@@ -344,5 +342,3 @@ Para reportar bugs o solicitar features:
 
 **Última actualización**: 2024  
 **Versión**: 1.0.0-beta
-#   W o r k C h a i n - E R P  
- 

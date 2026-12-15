@@ -1,7 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import type { MiddlewareNext } from 'astro';
 
-// Rutas públicas que no requieren autenticación
 const PUBLIC_ROUTES = ['/login', '/register', '/password-reset', '/health'];
 
 export const onRequest = defineMiddleware((context, next: MiddlewareNext) => {

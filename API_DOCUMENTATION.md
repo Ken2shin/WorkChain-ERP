@@ -1,4 +1,4 @@
-# 📡 WorkChain ERP - Documentación de API
+# WorkChain ERP - Documentación de API
 
 ## Base URL
 
@@ -15,7 +15,7 @@ Authorization: Bearer <tu-token-jwt>
 X-Tenant-ID: <tenant-id>
 ```
 
-## 🔐 Endpoints de Autenticación
+## Endpoints de Autenticación
 
 ### Login
 Obtener tokens de acceso y refresh.
@@ -164,7 +164,7 @@ X-Tenant-ID: 1
 
 ---
 
-## 📦 Estructura de Respuestas
+## Estructura de Respuestas
 
 ### Respuesta Exitosa
 
@@ -212,7 +212,7 @@ X-Tenant-ID: 1
 
 ---
 
-## ⚠️ Códigos de Estado HTTP
+## Códigos de Estado HTTP
 
 | Código | Significado | Uso |
 |--------|-------------|-----|
@@ -228,7 +228,7 @@ X-Tenant-ID: 1
 
 ---
 
-## 🔑 Roles y Permisos
+## Roles y Permisos
 
 ### Roles Disponibles
 
@@ -255,14 +255,14 @@ submit_timesheet
 
 ---
 
-## 📋 Ejemplos de Uso
+## Ejemplos de Uso
 
 ### Ejemplo 1: Login y Acceso a Datos
 
 ```bash
 #!/bin/bash
 
-# 1. Login
+# Login
 LOGIN=$(curl -s -X POST http://localhost:8000/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
@@ -271,10 +271,10 @@ LOGIN=$(curl -s -X POST http://localhost:8000/api/v1/auth/login \
     "tenant_id": 1
   }')
 
-# 2. Extraer token
+# Extraer token
 TOKEN=$(echo $LOGIN | jq -r '.data.access_token')
 
-# 3. Usar token
+# Usar token
 curl -X GET http://localhost:8000/api/v1/auth/me \
   -H "Authorization: Bearer $TOKEN" \
   -H "X-Tenant-ID: 1"
@@ -363,7 +363,7 @@ console.log(userData);
 
 ---
 
-## 🔒 Seguridad de API
+## Seguridad de API
 
 ### Headers Requeridos
 
@@ -397,7 +397,7 @@ localhost:3000
 
 ---
 
-## 🚀 Próximos Endpoints (Fase 2)
+## Próximos Endpoints (Fase 2)
 
 Los siguientes endpoints están listos para implementación:
 
@@ -467,7 +467,7 @@ GET    /documents/:id/versions
 
 ---
 
-## 📞 Contacto y Soporte
+## Contacto y Soporte
 
 Para reportar errores en la API:
 1. Incluir método HTTP (GET, POST, etc)

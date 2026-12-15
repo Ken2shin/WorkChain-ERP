@@ -154,17 +154,13 @@ import Layout from '../layouts/Layout.astro';
   </div>
 
   <script>
-    // FIX TYPESCRIPT: Le decimos al compilador que "Alpine" existe en la ventana global
+    // Alpine existe en runtime; el declare es para TS
     declare const Alpine: any;
 
     document.addEventListener('alpine:init', () => {
-      // Verificamos que el store y el usuario existan antes de redirigir
       const appStore = Alpine.store('app');
       
-      // Si no existe el store o no está autenticado, redirigir
       if (!appStore || !appStore.authenticated) {
-        // Opción: descomentar si quieres forzar login
-        // window.location.href = '/login';
       }
     });
   </script>

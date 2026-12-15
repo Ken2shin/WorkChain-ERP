@@ -1,7 +1,7 @@
 #include "ThreatEngine.hpp"
 #include <cmath>
 #include <numeric>
-#include <shared_mutex> // Mejora de concurrencia
+#include <shared_mutex>
 #include <vector>
 #include <map>
 #include <algorithm>
@@ -11,16 +11,9 @@
 
 namespace WorkChain::Security {
 
-/* ---------------------------------------------------------
-   ThreatSignatureDatabase Implementation 
-   Optimized: Uses shared_mutex for high-concurrency reading
---------------------------------------------------------- */
-
-/* Mutex wrapper for Reader/Writer locks */
 static std::shared_mutex db_mutex;
 
 ThreatSignatureDatabase::ThreatSignatureDatabase() {
-    /* Initialize with default threat signatures */
     addSignature({"rapid_failures", BehaviorPattern::RAPID_FAILURES, 5, 60000, ThreatLevel::MEDIUM, "5 failed requests in 1 minute"});
     addSignature({"enumeration_attack", BehaviorPattern::ENUMERATION, 20, 300000, ThreatLevel::HIGH, "20+ path enumeration attempts"});
     addSignature({"payload_injection", BehaviorPattern::PAYLOAD_INJECTION, 1, 1000, ThreatLevel::CRITICAL, "Malicious payload detected"});
@@ -29,26 +22,21 @@ ThreatSignatureDatabase::ThreatSignatureDatabase() {
 }
 
 void ThreatSignatureDatabase::addSignature(const ThreatSignature& sig) {
-    std::unique_lock<std::shared_mutex> lock(db_mutex); // Write lock
+    std::unique_lock<std::shared_mutex> lock(db_mutex);
     signatures[sig.id] = sig;
 }
 
 const ThreatSignature* ThreatSignatureDatabase::getSignature(const std::string& id) const {
-    std::shared_lock<std::shared_mutex> lock(db_mutex); // Read lock (Allows multiple readers)
+    std::shared_lock<std::shared_mutex> lock(db_mutex);
     auto it = signatures.find(id);
     return (it != signatures.end()) ? &it->second : nullptr;
 }
 
 bool ThreatSignatureDatabase::matchesPattern(BehaviorPattern pattern) const {
-    std::shared_lock<std::shared_mutex> lock(db_mutex); // Read lock
+    std::shared_lock<std::shared_mutex> lock(db_mutex);
     return std::any_of(signatures.begin(), signatures.end(),
         [pattern](const auto& pair) { return pair.second.pattern == pattern; });
 }
-
-/* ---------------------------------------------------------
-   BehaviorAnalyzer Implementation
-   Optimized: Garbage collection for stale clients
---------------------------------------------------------- */
 
 static std::shared_mutex history_mutex;
 
@@ -58,7 +46,7 @@ BehaviorAnalyzer::BehaviorAnalyzer(size_t history_size)
 void BehaviorAnalyzer::recordBehavior(const BehaviorMetrics& metrics) {
     std::unique_lock<std::shared_mutex> lock(history_mutex);
     
-    // Auto-cleanup: Randomly check size to prevent DoS via memory exhaustion
+    // past this many ids, sweep the stale ones or memory just grows
     if (history.size() > 10000) { 
         cleanupStaleHistory(); 
     }
@@ -72,13 +60,11 @@ void BehaviorAnalyzer::recordBehavior(const BehaviorMetrics& metrics) {
     client_hist.behaviors.push_back(metrics);
     client_hist.last_seen = metrics.timestamp;
     
-    /* Keep history size bounded (Sliding Window) */
     if (client_hist.behaviors.size() > max_history_size) {
         client_hist.behaviors.erase(client_hist.behaviors.begin());
     }
 }
 
-/* Helper to clean RAM from attackers generating random Client IDs */
 void BehaviorAnalyzer::cleanupStaleHistory() {
     auto now = std::chrono::high_resolution_clock::now();
     for (auto it = history.begin(); it != history.end(); ) {
@@ -92,7 +78,7 @@ void BehaviorAnalyzer::cleanupStaleHistory() {
 }
 
 AnomalyScore BehaviorAnalyzer::analyzeBehavior(const std::string& client_id) {
-    /* Critical: We lock ONCE for reading to ensure data consistency between Score and Patterns */
+    /* one lock for the whole read, so score and patterns come from the same snapshot */
     std::shared_lock<std::shared_mutex> lock(history_mutex);
 
     auto it = history.find(client_id);
@@ -102,7 +88,6 @@ AnomalyScore BehaviorAnalyzer::analyzeBehavior(const std::string& client_id) {
 
     const auto& client_hist = it->second;
 
-    // Calculate internals without re-locking
     float total_score = 0.0f;
     total_score += calculateRapidFailureScore(client_hist) * 0.25f;
     total_score += calculateEnumerationScore(client_hist) * 0.25f;
@@ -134,7 +119,7 @@ AnomalyScore BehaviorAnalyzer::analyzeBehavior(const std::string& client_id) {
     };
 }
 
-/* Note: These internal calculation functions assume the caller holds the lock */
+/* the calculate* helpers below assume history_mutex is already held */
 float BehaviorAnalyzer::calculateRapidFailureScore(const ClientHistory& history) {
     if (history.behaviors.size() < 3) return 0.0f;
     auto now = std::chrono::high_resolution_clock::now();
@@ -142,11 +127,9 @@ float BehaviorAnalyzer::calculateRapidFailureScore(const ClientHistory& history)
     
     for (auto it = history.behaviors.rbegin(); it != history.behaviors.rend(); ++it) {
          auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - it->timestamp).count();
-         if (elapsed > 60000) break; // Optimization: Stop checking if older than window
+         if (elapsed > 60000) break; // newest first, older ones are outside the window too
          
-         // Assuming 'confidence' maps to success/fail logic (e.g. low confidence = fail)
-         // Or strictly checking a status flag if added to metrics
-         if (it->confidence > 0.8f) failures++; // Adjusted logic based on context
+         if (it->confidence > 0.8f) failures++;
     }
     return std::min(failures / 5.0f, 1.0f);
 }
@@ -159,7 +142,6 @@ float BehaviorAnalyzer::calculateEnumerationScore(const ClientHistory& history) 
             path_counts[behavior.resource_id]++;
         }
     }
-    // High unique paths count = Enumeration scanning
     uint32_t unique_paths = path_counts.size();
     return std::min(unique_paths / 20.0f, 1.0f);
 }
@@ -188,7 +170,7 @@ float BehaviorAnalyzer::calculateTimingScore(const ClientHistory& history) {
     variance /= intervals.size();
     double std_dev = std::sqrt(variance);
     
-    // Very low jitter (StdDev < 10ms) implies bot automation
+    // stddev under 10ms is not a human typing pattern
     return std_dev < 10.0 ? 0.9f : 0.0f;
 }
 
@@ -196,7 +178,6 @@ float BehaviorAnalyzer::calculateResourceScore(const ClientHistory& history) {
     if (history.behaviors.size() < 5) return 0.0f;
     uint32_t high_resource_requests = 0;
     for (const auto& behavior : history.behaviors) {
-        // Safe map lookup
         auto it = behavior.indicators.find("resource_usage");
         if (it != behavior.indicators.end() && it->second > 0.8) {
             high_resource_requests++;
@@ -205,20 +186,14 @@ float BehaviorAnalyzer::calculateResourceScore(const ClientHistory& history) {
     return std::min(high_resource_requests / 10.0f, 1.0f);
 }
 
-// These dummy implementations were missing in public API but needed for compilation
 float BehaviorAnalyzer::calculateAnomalyScore(const std::string& client_id) {
-    // Redirects to main logic to avoid code duplication
     return analyzeBehavior(client_id).score;
 }
 std::vector<BehaviorPattern> BehaviorAnalyzer::detectPatterns(const std::string& client_id) {
     return analyzeBehavior(client_id).detected_patterns;
 }
 
-/* ---------------------------------------------------------
-   AdaptiveThresholdManager Implementation
---------------------------------------------------------- */
-
-static std::mutex threshold_mutex; // Config changes are rare, standard mutex is fine
+static std::mutex threshold_mutex; // config changes are rare, plain mutex is enough
 
 AdaptiveThresholdManager::AdaptiveThresholdManager() {
     thresholds["rate_limit"] = 100.0f;
@@ -242,9 +217,8 @@ void AdaptiveThresholdManager::reinforceThresholds(const AnomalyScore& anomaly) 
     std::lock_guard<std::mutex> lock(threshold_mutex);
     hit_counts[std::to_string(static_cast<int>(anomaly.level))]++;
     
-    /* Harden thresholds dynamically under attack */
     if (anomaly.level >= ThreatLevel::HIGH) {
-        thresholds["rate_limit"] = std::max(10.0f, thresholds["rate_limit"] * 0.9f); // Never go below 10
+        thresholds["rate_limit"] = std::max(10.0f, thresholds["rate_limit"] * 0.9f); // floor of 10
         thresholds["anomaly_score"] = std::max(0.2f, thresholds["anomaly_score"] * 0.95f);
     }
 }
@@ -253,15 +227,10 @@ void AdaptiveThresholdManager::resetThresholds() {
     std::lock_guard<std::mutex> lock(threshold_mutex);
     thresholds.clear();
     hit_counts.clear();
-    // Restore defaults
     thresholds["rate_limit"] = 100.0f;
 }
 
-/* ---------------------------------------------------------
-   RateLimitingPolicy Implementation
---------------------------------------------------------- */
-
-static std::mutex policy_mutex; // Ideally shared_mutex, but writes are frequent (every request)
+static std::mutex policy_mutex; // written on every request, a shared_mutex would not help here
 
 RateLimitingPolicy::RateLimitingPolicy(uint32_t default_rps) 
     : default_rps(default_rps) {}
@@ -272,7 +241,6 @@ bool RateLimitingPolicy::checkLimit(const std::string& client_id) {
     auto& policy = policies[client_id];
     auto now = std::chrono::high_resolution_clock::now();
     
-    // Initialize defaults if new client
     if (policy.requests_per_second == 0) policy.requests_per_second = default_rps;
 
     if (std::chrono::duration_cast<std::chrono::seconds>(now - policy.last_reset).count() >= 1) {
@@ -281,11 +249,11 @@ bool RateLimitingPolicy::checkLimit(const std::string& client_id) {
     }
     
     if (policy.request_count >= policy.requests_per_second) {
-        return false; // LIMIT EXCEEDED
+        return false;
     }
     
     policy.request_count++;
-    return true; // ALLOWED
+    return true;
 }
 
 void RateLimitingPolicy::enforceDynamicLimits(const AnomalyScore& anomaly) {
@@ -303,10 +271,6 @@ void RateLimitingPolicy::resetPolicies() {
     std::lock_guard<std::mutex> lock(policy_mutex);
     policies.clear();
 }
-
-/* ---------------------------------------------------------
-   ThreatResponseEngine Implementation
---------------------------------------------------------- */
 
 static std::mutex response_mutex;
 
@@ -333,23 +297,18 @@ void ThreatResponseEngine::isolateClient(const std::string& client_id, ThreatLev
 }
 
 void ThreatResponseEngine::throttleClient(const std::string& client_id, float reduction_factor) {
-    // Integration point with Load Balancer or Reverse Proxy
+    // no load balancer hookup yet, this only logs
     std::cout << "[SECURITY-INFO] Throttling client " << client_id << " by factor " << reduction_factor << std::endl;
 }
 
 void ThreatResponseEngine::rerouteTraffic(const std::string& client_id) {
-    // Honeypot redirection logic would go here
+    // not implemented yet
 }
 
 void ThreatResponseEngine::generateAlert(const AnomalyScore& anomaly) {
-    // Integration with SIEM / Dashboard
+    // no siem hookup yet, only the log line below
     std::cout << "[SECURITY-WARN] Anomaly detected for " << anomaly.client_id << ". Score: " << anomaly.score << std::endl;
 }
-
-/* ---------------------------------------------------------
-   NanoSecurityMesh Implementation
-   The Main Entry Point
---------------------------------------------------------- */
 
 static std::mutex mesh_mutex;
 
@@ -368,39 +327,32 @@ void NanoSecurityMesh::initialize() {
     initialized = true;
 }
 
-/* FIXED: Returns 'bool' to enforce filtering.
-   Returns: true (ALLOW), false (BLOCK)
-*/
+/* return value is the filtering decision: true = allow, false = block */
 bool NanoSecurityMesh::processRequest(const std::string& client_id, const BehaviorMetrics& metrics) {
-    if (!initialized) return true; // Fail open if not ready (or false depending on policy)
+    if (!initialized) return true; // fail open until initialize() has run
     
-    // 1. Rate Limit Check (First line of defense)
     if (!rate_limiter->checkLimit(client_id)) {
-        return false; // BLOCK: Rate limit exceeded
+        return false;
     }
 
-    // 2. Behavior Analysis
     behavior_analyzer->recordBehavior(metrics);
     auto anomaly = behavior_analyzer->analyzeBehavior(client_id);
     
-    // 3. Dynamic Response
     if (anomaly.level >= ThreatLevel::MEDIUM) {
         threshold_manager->reinforceThresholds(anomaly);
         rate_limiter->enforceDynamicLimits(anomaly);
         response_engine->respondToThreat(anomaly);
     }
 
-    // 4. FILTERING DECISION (The missing piece in your original code)
     if (anomaly.level >= ThreatLevel::CRITICAL) {
-        return false; // BLOCK: High Threat
+        return false;
     }
     
-    // Check specific blocking signatures (like SQL Injection)
     for (const auto& pattern : anomaly.detected_patterns) {
         if (pattern == BehaviorPattern::PAYLOAD_INJECTION) return false;
     }
 
-    return true; // ALLOW
+    return true;
 }
 
 ThreatLevel NanoSecurityMesh::getThreatLevel(const std::string& client_id) {

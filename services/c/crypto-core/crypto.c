@@ -6,12 +6,6 @@
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 
-/* * CRITICAL CONFIGURATION:
- * Ensure your header file defines WCCryptoError constants properly.
- * Example: WC_CRYPTO_AUTH_FAILED = -2
- */
-
-/* Initialize cryptographic context */
 WorkChainCryptoContext* wc_crypto_init(const unsigned char *master_key, size_t key_len)
 {
     if (!master_key || key_len != 32) {
@@ -23,31 +17,27 @@ WorkChainCryptoContext* wc_crypto_init(const unsigned char *master_key, size_t k
         return NULL;
     }
 
-    /* Note: We don't pre-allocate EVP_CIPHER_CTX here to ensure thread safety 
-       if the context is shared. We allocate them on demand. */
+    /* cipher_ctx stays null: the ctx may be shared, create them per call */
     ctx->cipher_ctx = NULL; 
     ctx->hash_ctx = NULL;
 
     memcpy(ctx->key, master_key, 32);
     
-    /* Generate secure random salt for key derivation if needed later */
     if (RAND_bytes(ctx->salt, 16) != 1) {
         free(ctx);
         return NULL;
     }
     
-    /* Zero out the structural IV, we will generate unique IVs per message */
+    /* not used as the message iv, that one is fresh per encrypt */
     memset(ctx->iv, 0, 16);
 
     return ctx;
 }
 
-/* Free cryptographic context */
 void wc_crypto_free(WorkChainCryptoContext *ctx)
 {
     if (!ctx) return;
 
-    /* Secure wipe of sensitive data */
     OPENSSL_cleanse(ctx->key, 32);
     OPENSSL_cleanse(ctx->iv, 16);
     OPENSSL_cleanse(ctx->salt, 16);
@@ -55,7 +45,6 @@ void wc_crypto_free(WorkChainCryptoContext *ctx)
     free(ctx);
 }
 
-/* Allocate secure buffer */
 SecureBuffer* wc_secure_buffer_alloc(size_t size)
 {
     if (size == 0 || size > (1024 * 1024 * 100)) { /* 100MB max sanity check */
@@ -77,7 +66,6 @@ SecureBuffer* wc_secure_buffer_alloc(size_t size)
     return buf;
 }
 
-/* Free secure buffer */
 void wc_secure_buffer_free(SecureBuffer *buf)
 {
     if (!buf) return;
@@ -90,7 +78,6 @@ void wc_secure_buffer_free(SecureBuffer *buf)
     free(buf);
 }
 
-/* Secure wipe buffer */
 WCCryptoError wc_secure_buffer_wipe(SecureBuffer *buf)
 {
     if (!buf || !buf->data) {
@@ -103,16 +90,13 @@ WCCryptoError wc_secure_buffer_wipe(SecureBuffer *buf)
     return WC_CRYPTO_SUCCESS;
 }
 
-/* * AES-256-GCM Encryption WITH ORGANIZATION BINDING (AAD)
- * * aad: Additional Authenticated Data (Pass the Organization UUID here!)
- * aad_len: Length of the Org ID
- */
+/* aad is the org uuid: ciphertext made for one org won't open in another */
 WCCryptoError wc_encrypt_aes256gcm(
     WorkChainCryptoContext *ctx,
     const unsigned char *plaintext,
     size_t plaintext_len,
-    const unsigned char *aad,      /* <--- NEW: Context Binding (OrgID) */
-    size_t aad_len,                /* <--- NEW */
+    const unsigned char *aad,      /* org uuid */
+    size_t aad_len,
     unsigned char *ciphertext,
     size_t *ciphertext_len,
     unsigned char *tag,
@@ -132,21 +116,18 @@ WCCryptoError wc_encrypt_aes256gcm(
     int len;
     unsigned char iv[12]; /* 96-bit IV standard for GCM */
 
-    /* Generate a FRESH IV for every encryption. Critical for GCM Security. */
+    /* fresh iv per message, reusing one in gcm would be fatal */
     if (RAND_bytes(iv, 12) != 1) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
     }
 
-    /* Initialize encryption */
     if (1 != EVP_EncryptInit_ex(cipher_ctx, EVP_aes_256_gcm(), NULL, ctx->key, iv)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
     }
 
-    /* * CRITICAL FIX: Add AAD (Organization ID binding).
-     * This ensures the ciphertext is mathematically invalid if used in the wrong Org context.
-     */
+    /* feeding the aad is what binds this ciphertext to the org */
     if (aad && aad_len > 0) {
         if (1 != EVP_EncryptUpdate(cipher_ctx, NULL, &len, aad, aad_len)) {
             EVP_CIPHER_CTX_free(cipher_ctx);
@@ -154,7 +135,6 @@ WCCryptoError wc_encrypt_aes256gcm(
         }
     }
 
-    /* Encrypt body */
     if (1 != EVP_EncryptUpdate(cipher_ctx, ciphertext + 12, &len, plaintext, plaintext_len)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
@@ -162,21 +142,18 @@ WCCryptoError wc_encrypt_aes256gcm(
 
     int ciphertext_body_len = len;
 
-    /* Finalize */
     if (1 != EVP_EncryptFinal_ex(cipher_ctx, ciphertext + 12 + len, &len)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
     }
     ciphertext_body_len += len;
 
-    /* Get authentication tag */
     if (1 != EVP_CIPHER_CTX_ctrl(cipher_ctx, EVP_CTRL_GCM_GET_TAG, tag_len, tag)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
     }
 
-    /* Prepend IV to ciphertext (IV || Ciphertext) */
-    /* Note: We encrypt directly to offset +12, so we just copy IV to 0-11 */
+    /* body was written at +12 already, iv goes in front */
     memcpy(ciphertext, iv, 12);
     
     *ciphertext_len = ciphertext_body_len + 12;
@@ -186,14 +163,12 @@ WCCryptoError wc_encrypt_aes256gcm(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* * AES-256-GCM Decryption WITH ORGANIZATION VALIDATION
- */
 WCCryptoError wc_decrypt_aes256gcm(
     WorkChainCryptoContext *ctx,
     const unsigned char *ciphertext,
     size_t ciphertext_len,
-    const unsigned char *aad,      /* <--- NEW: Must match Encrypt AAD */
-    size_t aad_len,                /* <--- NEW */
+    const unsigned char *aad,      /* must match the aad used to encrypt */
+    size_t aad_len,
     unsigned char *plaintext,
     size_t *plaintext_len,
     const unsigned char *tag,
@@ -206,7 +181,6 @@ WCCryptoError wc_decrypt_aes256gcm(
     EVP_CIPHER_CTX *cipher_ctx = EVP_CIPHER_CTX_new();
     if (!cipher_ctx) return WC_CRYPTO_MEMORY_ERROR;
 
-    /* Extract IV from the first 12 bytes */
     const unsigned char *iv = ciphertext;
     const unsigned char *actual_ciphertext = ciphertext + 12;
     size_t actual_ciphertext_len = ciphertext_len - 12;
@@ -218,9 +192,7 @@ WCCryptoError wc_decrypt_aes256gcm(
         return WC_CRYPTO_FAILURE;
     }
 
-    /* * CRITICAL FIX: Feed AAD (Organization ID) to the decryptor.
-     * If this doesn't match what was used during encryption, DecryptFinal will fail.
-     */
+    /* must be the same aad as at encrypt time or the tag check fails */
     if (aad && aad_len > 0) {
         if (1 != EVP_DecryptUpdate(cipher_ctx, NULL, &len, aad, aad_len)) {
             EVP_CIPHER_CTX_free(cipher_ctx);
@@ -228,7 +200,6 @@ WCCryptoError wc_decrypt_aes256gcm(
         }
     }
 
-    /* Decrypt body */
     if (1 != EVP_DecryptUpdate(cipher_ctx, plaintext, &len, actual_ciphertext, actual_ciphertext_len)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
@@ -236,21 +207,16 @@ WCCryptoError wc_decrypt_aes256gcm(
 
     int plaintext_len_tmp = len;
 
-    /* Set expected tag */
     if (1 != EVP_CIPHER_CTX_ctrl(cipher_ctx, EVP_CTRL_GCM_SET_TAG, (int)tag_len, (void*)tag)) {
         EVP_CIPHER_CTX_free(cipher_ctx);
         return WC_CRYPTO_FAILURE;
     }
 
-    /* * Finalize (Check Tag + AAD) 
-     * If this returns 0 or < 0, it means AUTHENTICATION FAILED.
-     * The Org ID was wrong or data was tampered.
-     */
     if (EVP_DecryptFinal_ex(cipher_ctx, plaintext + len, &len) <= 0) {
-        /* WIPE plaintext buffer to be safe */
+        /* auth failed, clear the partial plaintext */
         OPENSSL_cleanse(plaintext, plaintext_len_tmp); 
         EVP_CIPHER_CTX_free(cipher_ctx);
-        return WC_CRYPTO_AUTH_FAILED; /* Define this in your header */
+        return WC_CRYPTO_AUTH_FAILED;
     }
 
     plaintext_len_tmp += len;
@@ -261,7 +227,6 @@ WCCryptoError wc_decrypt_aes256gcm(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* SHA-256 Hashing */
 WCCryptoError wc_hash_sha256(
     const unsigned char *data,
     size_t data_len,
@@ -280,7 +245,6 @@ WCCryptoError wc_hash_sha256(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* SHA-512 Hashing */
 WCCryptoError wc_hash_sha512(
     const unsigned char *data,
     size_t data_len,
@@ -299,7 +263,6 @@ WCCryptoError wc_hash_sha512(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* HMAC-SHA256 */
 WCCryptoError wc_hmac_sha256(
     const unsigned char *key,
     size_t key_len,
@@ -323,7 +286,6 @@ WCCryptoError wc_hmac_sha256(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* PBKDF2 Key Derivation */
 WCCryptoError wc_derive_key_pbkdf2(
     const unsigned char *password,
     size_t password_len,
@@ -345,7 +307,6 @@ WCCryptoError wc_derive_key_pbkdf2(
     return WC_CRYPTO_SUCCESS;
 }
 
-/* Random Bytes */
 WCCryptoError wc_random_bytes(unsigned char *buf, size_t buf_len)
 {
     if (!buf || buf_len == 0 || buf_len > (1024 * 1024)) {
@@ -359,7 +320,6 @@ WCCryptoError wc_random_bytes(unsigned char *buf, size_t buf_len)
     return WC_CRYPTO_SUCCESS;
 }
 
-/* Constant-time comparison */
 int wc_constant_time_compare(const unsigned char *a, const unsigned char *b, size_t len)
 {
     if (!a || !b) return -1;

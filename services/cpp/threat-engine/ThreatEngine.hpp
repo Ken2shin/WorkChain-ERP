@@ -9,7 +9,7 @@
 #include <chrono>
 #include <atomic>
 #include <mutex>
-#include <shared_mutex> // CRITICO: Corrige errores de compilación de concurrencia
+#include <shared_mutex>
 #include <queue>
 #include <algorithm>
 #include <cstring>
@@ -70,7 +70,7 @@ public:
     
 private:
     std::unordered_map<std::string, ThreatSignature> signatures;
-    mutable std::shared_mutex db_mutex; // Uso de shared_mutex para lecturas rápidas
+    mutable std::shared_mutex db_mutex; // mutable: también se bloquea desde métodos const
 };
 
 class BehaviorAnalyzer {
@@ -80,7 +80,6 @@ public:
     void recordBehavior(const BehaviorMetrics& metrics);
     AnomalyScore analyzeBehavior(const std::string& client_id);
     
-    // FALTABA EN TU CÓDIGO ORIGINAL:
     float calculateAnomalyScore(const std::string& client_id);
     std::vector<BehaviorPattern> detectPatterns(const std::string& client_id);
     
@@ -93,9 +92,8 @@ private:
     
     std::unordered_map<std::string, ClientHistory> history;
     size_t max_history_size;
-    mutable std::shared_mutex history_mutex; // Uso de shared_mutex
+    mutable std::shared_mutex history_mutex;
     
-    // FALTABA EN TU CÓDIGO ORIGINAL:
     void cleanupStaleHistory();
     
     float calculateRapidFailureScore(const ClientHistory& history);
@@ -112,7 +110,6 @@ public:
     float getThreshold(const std::string& metric) const;
     void reinforceThresholds(const AnomalyScore& anomaly);
     
-    // FALTABA EN TU CÓDIGO ORIGINAL:
     void resetThresholds();
     
 private:
@@ -127,7 +124,6 @@ public:
     bool checkLimit(const std::string& client_id);
     void enforceDynamicLimits(const AnomalyScore& anomaly);
     
-    // FALTABA EN TU CÓDIGO ORIGINAL:
     void resetPolicies();
     
 private:
@@ -148,7 +144,6 @@ public:
     void isolateClient(const std::string& client_id, ThreatLevel level);
     void throttleClient(const std::string& client_id, float reduction_factor);
     
-    // FALTABA EN TU CÓDIGO ORIGINAL:
     void rerouteTraffic(const std::string& client_id);
     
     void generateAlert(const AnomalyScore& anomaly);
@@ -171,12 +166,11 @@ public:
     
     void initialize();
     
-    // CRITICO: Devuelve bool para permitir bloquear el login
+    // devuelve false para bloquear la petición
     bool processRequest(const std::string& client_id, const BehaviorMetrics& metrics);
     
     ThreatLevel getThreatLevel(const std::string& client_id);
     
-    // FALTABAN EN TU CÓDIGO ORIGINAL:
     AnomalyScore getAnomalyScore(const std::string& client_id);
     void enforceDefense(const AnomalyScore& anomaly);
     
