@@ -50,19 +50,18 @@ declare module 'astro:content' {
 		id: string;
 	};
 
-	/** @deprecated Use `getEntry` instead. */
 	export function getEntryBySlug<
 		C extends keyof ContentEntryMap,
 		E extends ValidContentEntrySlug<C> | (string & {}),
 	>(
 		collection: C,
-		// Note that this has to accept a regular string too, for SSR
+		
 		entrySlug: E,
 	): E extends ValidContentEntrySlug<C>
 		? Promise<CollectionEntry<C>>
 		: Promise<CollectionEntry<C> | undefined>;
 
-	/** @deprecated Use `getEntry` instead. */
+
 	export function getDataEntryById<C extends keyof DataEntryMap, E extends keyof DataEntryMap[C]>(
 		collection: C,
 		entryId: E,
@@ -125,7 +124,7 @@ declare module 'astro:content' {
 		filter: string | LiveLoaderEntryFilterType<C>,
 	): Promise<import('astro').LiveDataEntryResult<LiveLoaderDataType<C>, LiveLoaderErrorType<C>>>;
 
-	/** Resolve an array of entry references from the same collection */
+
 	export function getEntries<C extends keyof ContentEntryMap>(
 		entries: ReferenceContentEntry<C, ValidContentEntrySlug<C>>[],
 	): Promise<CollectionEntry<C>[]>;
@@ -145,9 +144,7 @@ declare module 'astro:content' {
 			? ReferenceContentEntry<C, ValidContentEntrySlug<C>>
 			: ReferenceDataEntry<C, keyof DataEntryMap[C]>
 	>;
-	// Allow generic `string` to avoid excessive type errors in the config
-	// if `dev` is not running to update as you edit.
-	// Invalid collection names will be caught at build time.
+
 	export function reference<C extends string>(
 		collection: C,
 	): import('astro/zod').ZodEffects<import('astro/zod').ZodString, never>;
