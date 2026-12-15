@@ -152,7 +152,7 @@ WorkChain ERP is a professional, multi-tenant SaaS platform built with:
 - ACID compliance
 - Full-text search
 - JSON support
-- Row-Level Security (future)
+- Row-Level Security 
 - Audit logging
 
 ## Security Layers (Defense in Depth)
